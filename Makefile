@@ -1,7 +1,5 @@
-TARGET := iphone:clang:latest:6.0
+TARGET := iphone:clang:9.3:6.0
 ARCHS := armv7
-
-# 强制使用 Theos 内的旧版 SDK
 SDKVERSION := 9.3
 
 include $(THEOS)/makefiles/common.mk
@@ -21,9 +19,8 @@ ClashMini_FILES := \
     CMLogStore.m \
     CMCoreManager.m
 
-ClashMini_FRAMEWORKS := UIKit Foundation
+ClashMini_FRAMEWORKS := UIKit Foundation CoreGraphics
 ClashMini_LIBRARIES := objc
-
 # 允许旧 SDK 的 module.map 警告通过
 ClashMini_CFLAGS += -Wno-error=deprecated-module-dot-map
 
