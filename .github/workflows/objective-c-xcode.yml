@@ -1,30 +1,115 @@
-name: Xcode - Build and Analyze
+name: Build Pure ObjC iOS 6 IPA
 
 on:
   push:
     branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
+  workflow_dispatch:
 
 jobs:
   build:
-    name: Build and analyse default scheme using xcodebuild command
-    runs-on: macos-latest
+    name: Compile .m files to iOS 6 IPA
+    runs-on: macos-13
 
     steps:
-      - name: Checkout
+      - name: 检出代码
         uses: actions/checkout@v4
-      - name: Set Default Scheme
+
+      # 1. 安装 Theos 并获取支持 armv7 和 iOS 6 的旧版 SDK
+      - name: Install & Setup Theos
+        uses: waruhachi/theos-action@v2.6.6
+        with:
+          sdk-version: '9.3'
+
+      # 2. 直接用 clang 编译主目录下的所有 .m 文件
+      - name: Compile Objective-C Sources (armv7)
         run: |
-          scheme_list=$(xcodebuild -list -json | tr -d "\n")
-          default=$(echo $scheme_list | ruby -e "require 'json'; puts JSON.parse(STDIN.gets)['project']['targets'][0]")
-          echo $default | cat >default
-          echo Using default scheme: $default
-      - name: Build
-        env:
-          scheme: ${{ 'default' }}
+          echo "=== 主目录文件列表 ==="
+          ls -la
+          
+          LEGACY_SDK=$(find $THEOS/sdks -name "iPhoneOS9.3.sdk" | head -n 1)
+          echo "Using SDK: $LEGACY_SDK"
+          
+          # 创建标准的 .app 文件夹结构
+          mkdir -p $RUNNER_TEMP/Payload/ClashMini.app
+          
+          # 查找当前目录下所有的 .m 源文件（如果子目录也有 .m 文件也能一并找到）
+          M_FILES=$(find . -name "*.m")
+          echo "找到以下源文件进行编译:"
+          echo "$M_FILES"
+          
+          # 使用 clang 直接编译为 iOS 6.0 (armv7) 可执行文件
+          # 注意：默认开启了 ARC (-fobjc-arc) 并链接了常用系统框架
+          xcrun clang \
+            -arch armv7 \
+            -miphoneos-version-min=6.0 \
+            -isysroot "$LEGACY_SDK" \
+            -I. \
+            -fobjc-arc \
+            -framework UIKit \
+            -framework Foundation \
+            -framework CoreGraphics \
+            -framework QuartzCore \
+            -framework CoreText \
+            -framework AudioToolbox \
+            -framework AVFoundation \
+            $M_FILES \
+            -o $RUNNER_TEMP/Payload/ClashMini.app/ClashMini
+
+      # 3. 准备 Info.plist 与资源文件
+      - name: Prepare Info.plist & Resources
         run: |
-          if [ $scheme = default ]; then scheme=$(cat default); fi
-          if [ "`ls -A | grep -i \\.xcworkspace\$`" ]; then filetype_parameter="workspace" && file_to_build="`ls -A | grep -i \\.xcworkspace\$`"; else filetype_parameter="project" && file_to_build="`ls -A | grep -i \\.xcodeproj\$`"; fi
-          file_to_build=`echo $file_to_build | awk '{$1=$1;print}'`
-          xcodebuild clean build analyze -scheme "$scheme" -"$filetype_parameter" "$file_to_build" | xcpretty && exit ${PIPESTATUS[0]}
+          # 如果仓库里你自己写了 Info.plist，就直接复制；否则自动生成一个标准的 iOS 6 Info.plist
+          if [ -f "Info.plist" ]; then
+            echo "使用仓库自带的 Info.plist"
+            cp Info.plist $RUNNER_TEMP/Payload/ClashMini.app/Info.plist
+          else
+            echo "未检测到 Info.plist，自动生成标准配置..."
+            cat << 'EOF' > $RUNNER_TEMP/Payload/ClashMini.app/Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://apple.com">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleExecutable</key>
+              <string>ClashMini</string>
+              <key>CFBundleIdentifier</key>
+              <string>com.cenpume.clashmini</string>
+              <key>CFBundleName</key>
+              <string>ClashMini</string>
+              <key>CFBundleDisplayName</key>
+              <string>ClashMini</string>
+              <key>CFBundleVersion</key>
+              <string>1.0</string>
+              <key>CFBundleShortVersionString</key>
+              <string>1.0</string>
+              <key>CFBundlePackageType</key>
+              <string>APPL</string>
+              <key>LSRequiresIPhoneOS</key>
+              <true/>
+              <key>MinimumOSVersion</key>
+              <string>6.0</string>
+              <key>UIDeviceFamily</key>
+              <array>
+                  <integer>1</integer>
+                  <integer>2</integer>
+              </array>
+          </dict>
+          </plist>
+          EOF
+          fi
+          
+          # 自动把主目录里的图片、音频、字体等常见资源文件打进 .app 包中
+          find . -maxdepth 2 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.mp3" -o -iname "*.wav" -o -iname "*.caf" -o -iname "*.json" -o -iname "*.plist" \) ! -name "Info.plist" -exec cp {} $RUNNER_TEMP/Payload/ClashMini.app/ \;
+
+      # 4. 伪签名并打包成 .ipa
+      - name: Fake Sign & Zip IPA
+        run: |
+          ldid -S $RUNNER_TEMP/Payload/ClashMini.app/ClashMini
+          cd $RUNNER_TEMP
+          zip -r ClashMini-iOS6.ipa Payload
+
+      # 5. 上传 IPA 产物
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClashMini-iOS6-IPA
+          path: ${{ runner.temp }}/ClashMini-iOS6.ipa
