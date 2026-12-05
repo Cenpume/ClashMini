@@ -1,4 +1,3 @@
-
 name: Build Clash Mini for iOS 6 (ARMv7)
 
 on:
@@ -115,6 +114,37 @@ jobs:
 
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Info.plist
           /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" Info.plist
+
+      # 诊断 iOS SDK 存根（新增，位于 Build application 之前）
+      - name: Diagnose iOS SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK="$THEOS/sdks/iPhoneOS9.3.sdk"
+
+          echo "=== SDK settings ==="
+          cat "$SDK/SDKSettings.plist"
+
+          echo "=== Important SDK stubs ==="
+          for f in \
+            "$SDK/System/Library/Frameworks/UIKit.framework/UIKit.tbd" \
+            "$SDK/System/Library/Frameworks/Foundation.framework/Foundation.tbd" \
+            "$SDK/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation.tbd" \
+            "$SDK/usr/lib/libobjc.tbd" \
+            "$SDK/usr/lib/system/liblaunch.tbd" \
+            "$SDK/usr/lib/libSystem.tbd"
+          do
+            echo "----- $f -----"
+            if [ -f "$f" ]; then
+              grep -nE 'archs:|platform:|install-name:|i386|x86_64|armv7' "$f" || true
+            else
+              echo "FILE MISSING"
+            fi
+          done
+
+          echo "=== liblaunch files ==="
+          find "$SDK/usr/lib" -iname '*launch*' -print
 
       # 6. 使用 Theos 正规构建
       - name: Build application
