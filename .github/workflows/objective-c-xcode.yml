@@ -127,6 +127,7 @@ jobs:
           make package \
             PACKAGE_FORMAT=ipa \
             FINALPACKAGE=1
+            v=1
 
       # 7. 验证 IPA
       - name: Verify IPA
