@@ -1,0 +1,69 @@
+name: Build Legacy iOS 6 IPA
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build iOS 6 IPA (armv7)
+    runs-on: macos-13 # 使用 Intel 架构运行器，对 32 位 armv7 交叉编译兼容性最佳
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: Install & Setup Theos
+        uses: waruhachi/theos-action@v2.6.6
+        with:
+          sdk-version: '9.3'
+
+      - name: 检查工程结构与 Scheme
+        run: |
+          ls -la
+          xcodebuild -list
+
+      - name: Set Default Scheme
+        run: |
+          scheme_list=$(xcodebuild -list -json | tr -d "\n")
+          default=$(echo $scheme_list | ruby -e "require 'json'; puts JSON.parse(STDIN.gets)['project']['targets'][0]")
+          echo "SCHEME_NAME=$default" >> $GITHUB_ENV
+          echo "Using default scheme: $default"
+
+      - name: Build .app for iOS 6
+        run: |
+          LEGACY_SDK=$(find $THEOS/sdks -name "iPhoneOS9.3.sdk" | head -n 1)
+          echo "Using SDK: $LEGACY_SDK"
+
+          xcodebuild -scheme "${{ env.SCHEME_NAME }}" \
+            -configuration Release \
+            -sdk "$LEGACY_SDK" \
+            -arch armv7 \
+            -derivedDataPath $RUNNER_TEMP/DerivedData \
+            IPHONEOS_DEPLOYMENT_TARGET=6.0 \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            ENABLE_BITCODE=NO \
+            build
+
+      - name: Package & Fake Sign IPA
+        run: |
+          APP_PATH=$(find $RUNNER_TEMP/DerivedData -name "*.app" | head -n 1)
+          echo "Found app at: $APP_PATH"
+          
+          mkdir -p $RUNNER_TEMP/Payload
+          cp -r "$APP_PATH" $RUNNER_TEMP/Payload/
+          
+          EXECUTABLE_NAME=$(defaults read "$APP_PATH/Info.plist" CFBundleExecutable)
+          ldid -S "$RUNNER_TEMP/Payload/$(basename "$APP_PATH")/$EXECUTABLE_NAME"
+          
+          cd $RUNNER_TEMP
+          zip -r ClashMini-iOS6.ipa Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClashMini-iOS6-IPA
+          path: ${{ runner.temp }}/ClashMini-iOS6.ipa
