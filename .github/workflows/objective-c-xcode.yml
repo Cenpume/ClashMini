@@ -1,115 +1,184 @@
-name: Build Pure ObjC iOS 6 IPA
+
+name: Build Clash Mini for iOS 6 (ARMv7)
 
 on:
   push:
-    branches: [ "main" ]
+    branches:
+      - main
+    paths:
+      - '**/*.m'
+      - '**/*.h'
+      - 'Makefile'
+      - 'Resources/**'
+      - '.github/workflows/objective-c-xcode.yml'
+
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 避免重复提交造成多个无用构建任务排队
+concurrency:
+  group: clash-mini-ios6-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
-    name: Compile .m files to iOS 6 IPA
-    runs-on: macos-13
+    name: Build Clash Mini IPA
+    runs-on: macos-26-intel
+    timeout-minutes: 45
 
     steps:
-      - name: 检出代码
+      # 1. 获取源码
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 1. 安装 Theos 并获取支持 armv7 和 iOS 6 的旧版 SDK
-      - name: Install & Setup Theos
+      # 2. 固定 Xcode 26.6
+      - name: Select compatible Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          XCODE_PATH="/Applications/Xcode_26.6.app"
+
+          if [ ! -d "$XCODE_PATH/Contents/Developer" ]; then
+            echo "::error::Xcode 26.6 not found."
+            exit 1
+          fi
+
+          sudo xcode-select --switch "$XCODE_PATH/Contents/Developer"
+
+          echo "DEVELOPER_DIR=$XCODE_PATH/Contents/Developer" >> "$GITHUB_ENV"
+
+          xcodebuild -version
+          xcrun --find clang
+
+      # 3. 安装 Theos 和 SDK
+      - name: Install Theos
         uses: waruhachi/theos-action@v2.6.6
         with:
-          sdk-version: '9.3'
+          theos-src: theos/theos
+          theos-branch: master
+          sdks-src: theos/sdks
+          sdks-branch: master
 
-      # 2. 直接用 clang 编译主目录下的所有 .m 文件
-      - name: Compile Objective-C Sources (armv7)
+      # 4. 检查构建环境
+      - name: Verify build environment
+        shell: bash
         run: |
-          echo "=== 主目录文件列表 ==="
-          ls -la
-          
-          LEGACY_SDK=$(find $THEOS/sdks -name "iPhoneOS9.3.sdk" | head -n 1)
-          echo "Using SDK: $LEGACY_SDK"
-          
-          # 创建标准的 .app 文件夹结构
-          mkdir -p $RUNNER_TEMP/Payload/ClashMini.app
-          
-          # 查找当前目录下所有的 .m 源文件（如果子目录也有 .m 文件也能一并找到）
-          M_FILES=$(find . -name "*.m")
-          echo "找到以下源文件进行编译:"
-          echo "$M_FILES"
-          
-          # 使用 clang 直接编译为 iOS 6.0 (armv7) 可执行文件
-          # 注意：默认开启了 ARC (-fobjc-arc) 并链接了常用系统框架
-          xcrun clang \
-            -arch armv7 \
-            -miphoneos-version-min=6.0 \
-            -isysroot "$LEGACY_SDK" \
-            -I. \
-            -fobjc-arc \
-            -framework UIKit \
-            -framework Foundation \
-            -framework CoreGraphics \
-            -framework QuartzCore \
-            -framework CoreText \
-            -framework AudioToolbox \
-            -framework AVFoundation \
-            $M_FILES \
-            -o $RUNNER_TEMP/Payload/ClashMini.app/ClashMini
+          set -euo pipefail
 
-      # 3. 准备 Info.plist 与资源文件
-      - name: Prepare Info.plist & Resources
-        run: |
-          # 如果仓库里你自己写了 Info.plist，就直接复制；否则自动生成一个标准的 iOS 6 Info.plist
-          if [ -f "Info.plist" ]; then
-            echo "使用仓库自带的 Info.plist"
-            cp Info.plist $RUNNER_TEMP/Payload/ClashMini.app/Info.plist
-          else
-            echo "未检测到 Info.plist，自动生成标准配置..."
-            cat << 'EOF' > $RUNNER_TEMP/Payload/ClashMini.app/Info.plist
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://apple.com">
-          <plist version="1.0">
-          <dict>
-              <key>CFBundleExecutable</key>
-              <string>ClashMini</string>
-              <key>CFBundleIdentifier</key>
-              <string>com.cenpume.clashmini</string>
-              <key>CFBundleName</key>
-              <string>ClashMini</string>
-              <key>CFBundleDisplayName</key>
-              <string>ClashMini</string>
-              <key>CFBundleVersion</key>
-              <string>1.0</string>
-              <key>CFBundleShortVersionString</key>
-              <string>1.0</string>
-              <key>CFBundlePackageType</key>
-              <string>APPL</string>
-              <key>LSRequiresIPhoneOS</key>
-              <true/>
-              <key>MinimumOSVersion</key>
-              <string>6.0</string>
-              <key>UIDeviceFamily</key>
-              <array>
-                  <integer>1</integer>
-                  <integer>2</integer>
-              </array>
-          </dict>
-          </plist>
-          EOF
+          echo "=== macOS ==="
+          sw_vers
+
+          echo "=== Xcode ==="
+          xcodebuild -version
+
+          echo "=== Theos ==="
+          test -d "$THEOS"
+          echo "$THEOS"
+
+          echo "=== iOS SDK ==="
+          SDK="$THEOS/sdks/iPhoneOS9.3.sdk"
+
+          if [ ! -d "$SDK" ]; then
+            echo "::error::iPhoneOS9.3.sdk missing."
+            ls -la "$THEOS/sdks"
+            exit 1
           fi
-          
-          # 自动把主目录里的图片、音频、字体等常见资源文件打进 .app 包中
-          find . -maxdepth 2 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.mp3" -o -iname "*.wav" -o -iname "*.caf" -o -iname "*.json" -o -iname "*.plist" \) ! -name "Info.plist" -exec cp {} $RUNNER_TEMP/Payload/ClashMini.app/ \;
 
-      # 4. 伪签名并打包成 .ipa
-      - name: Fake Sign & Zip IPA
+          echo "SDK found: $SDK"
+
+          echo "=== Build tools ==="
+          command -v make
+          command -v ldid
+
+          echo "=== Project files ==="
+          test -f Makefile
+
+          find . -maxdepth 2 -type f | sort
+
+      # 5. 准备 Info.plist
+      - name: Prepare application metadata
+        shell: bash
         run: |
-          ldid -S $RUNNER_TEMP/Payload/ClashMini.app/ClashMini
-          cd $RUNNER_TEMP
-          zip -r ClashMini-iOS6.ipa Payload
+          set -euo pipefail
 
-      # 5. 上传 IPA 产物
-      - name: Upload IPA Artifact
+          if [ ! -f Info.plist ] && [ -f Resources/Info.plist ]; then
+            cp Resources/Info.plist Info.plist
+          fi
+
+          if [ ! -f Info.plist ]; then
+            echo "::error::Info.plist missing."
+            exit 1
+          fi
+
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Info.plist
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" Info.plist
+
+      # 6. 使用 Theos 正规构建
+      - name: Build application
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          make clean
+
+          make package \
+            PACKAGE_FORMAT=ipa \
+            FINALPACKAGE=1
+
+      # 7. 验证 IPA
+      - name: Verify IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          IPA_PATH="$(find packages -maxdepth 1 -type f -name '*.ipa' -print -quit)"
+
+          if [ -z "$IPA_PATH" ]; then
+            echo "::error::No IPA generated."
+            ls -la packages || true
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "$IPA_PATH" dist/ClashMini-iOS6-ARMv7.ipa
+
+          mkdir -p "$RUNNER_TEMP/ipa-check"
+          unzip -q dist/ClashMini-iOS6-ARMv7.ipa \
+            -d "$RUNNER_TEMP/ipa-check"
+
+          APP_PATH="$(find "$RUNNER_TEMP/ipa-check/Payload" \
+            -maxdepth 1 -type d -name '*.app' -print -quit)"
+
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::App bundle missing from IPA."
+            exit 1
+          fi
+
+          EXECUTABLE="$(/usr/libexec/PlistBuddy \
+            -c 'Print :CFBundleExecutable' "$APP_PATH/Info.plist")"
+
+          echo "=== App information ==="
+          /usr/libexec/PlistBuddy \
+            -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist"
+
+          /usr/libexec/PlistBuddy \
+            -c 'Print :MinimumOSVersion' "$APP_PATH/Info.plist"
+
+          echo "=== Architecture ==="
+          xcrun lipo -verify_arch armv7 "$APP_PATH/$EXECUTABLE"
+          file "$APP_PATH/$EXECUTABLE"
+
+          echo "=== IPA integrity ==="
+          unzip -t dist/ClashMini-iOS6-ARMv7.ipa
+
+      # 8. 上传构建产物
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: ClashMini-iOS6-IPA
-          path: ${{ runner.temp }}/ClashMini-iOS6.ipa
+          name: ClashMini-iOS6-ARMv7
+          path: dist/ClashMini-iOS6-ARMv7.ipa
+          if-no-files-found: error
+          retention-days: 14
