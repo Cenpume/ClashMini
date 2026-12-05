@@ -1,0 +1,71 @@
+name: Build Legacy iOS 6 IPA
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch: # 允许在 Actions 页面手动点击运行
+
+jobs:
+  build:
+    name: Build iOS 6 IPA (armv7)
+    runs-on: macos-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      # 1. 使用你右侧看到的 Theos 插件，它会自动下载包含 armv7 支持的旧版 iOS SDK
+      - name: Install & Setup Theos
+        uses: waruhachi/theos-action@v2.6.6
+        with:
+          sdk-version: '9.3' # iOS 9.3 SDK 是最后一个完整支持 armv7 且兼容 iOS 6 最低部署目标的官方 SDK
+
+      # 2. 自动获取项目默认的 Scheme 名称
+      - name: Set Default Scheme
+        run: |
+          scheme_list=$(xcodebuild -list -json | tr -d "\n")
+          default=$(echo $scheme_list | ruby -e "require 'json'; puts JSON.parse(STDIN.gets)['project']['targets'][0]")
+          echo "SCHEME_NAME=$default" >> $GITHUB_ENV
+          echo "Using default scheme: $default"
+
+      # 3. 挂载旧版 SDK 并关闭官方签名进行编译
+      - name: Build .app for iOS 6
+        run: |
+          # 找到 Theos 下载的 iPhoneOS9.3.sdk 路径
+          LEGACY_SDK=$(find $THEOS/sdks -name "iPhoneOS9.3.sdk" | head -n 1)
+          echo "Using SDK: $LEGACY_SDK"
+
+          xcodebuild -scheme "${{ env.SCHEME_NAME }}" \
+            -configuration Release \
+            -sdk "$LEGACY_SDK" \
+            -arch armv7 \
+            -derivedDataPath $RUNNER_TEMP/DerivedData \
+            IPHONEOS_DEPLOYMENT_TARGET=6.0 \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            ENABLE_BITCODE=NO \
+            build
+
+      # 4. 伪签名并打包成 .ipa
+      - name: Package & Fake Sign IPA
+        run: |
+          APP_PATH=$(find $RUNNER_TEMP/DerivedData -name "*.app" | head -n 1)
+          echo "Found app at: $APP_PATH"
+          
+          mkdir -p $RUNNER_TEMP/Payload
+          cp -r "$APP_PATH" $RUNNER_TEMP/Payload/
+          
+          # 使用 Theos 自带的 ldid 进行伪签名（适配越狱/AppSync）
+          EXECUTABLE_NAME=$(defaults read "$APP_PATH/Info.plist" CFBundleExecutable)
+          ldid -S "$RUNNER_TEMP/Payload/$(basename "$APP_PATH")/$EXECUTABLE_NAME"
+          
+          cd $RUNNER_TEMP
+          zip -r ClashMini-iOS6.ipa Payload
+
+      # 5. 上传 IPA 供下载
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClashMini-iOS6-IPA
+          path: ${{ runner.temp }}/ClashMini-iOS6.ipa
