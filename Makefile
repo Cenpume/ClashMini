@@ -18,6 +18,7 @@ ClashMini_FILES := \
 	CMCoreManager.m
 
 ClashMini_FRAMEWORKS := UIKit Foundation
+ClashMini_LIBRARIES := objc
 # Manual retain/release is used for compatibility with this starter.
 ClashMini_INSTALL_PATH := /Applications
 ClashMini_BUNDLE_IDENTIFIER := net.cenpume.clashmini
