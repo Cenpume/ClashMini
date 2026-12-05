@@ -1,0 +1,6 @@
+Clash Mini iOS 6 starter scaffold
+Target: iPod touch 4 (iPod4,1), iOS 6.1.6, ARMv7
+UI: Objective-C/UIKit skeleton with five tabs
+Proxy engine: NOT implemented; CMCoreManager is an explicit interface stub
+Build: Not compiled or tested on a device
+Next: run toolchain-probe workflow, pin a known-good SDK/linker, then implement and test modules
